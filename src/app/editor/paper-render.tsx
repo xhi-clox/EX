@@ -4,7 +4,15 @@ import type { Paper, Question, NumberingFormat, MainNumberingFormat, MarksFormat
 import EditableTable, { MIN_TABLE_COL, TABLE_GUTTER_WIDTH } from './EditableTable';
 import EditableImage from './EditableImage';
 import { imageFilterCss, imageGroupStyle, imageItemStyle, getQuestionImages } from './image-style';
-import { headerFieldText, subjectLabel, gradeLabel, type HeaderRow } from './header-template';
+import {
+    defaultHeaderTemplate,
+    headerFieldText,
+    subjectLabel,
+    gradeLabel,
+    HEADER_LAYOUT_VERSION,
+    PAPER_HEADER,
+    type HeaderRow,
+} from './header-template';
 import {
   getAlternativeAlign,
   getAlternativeContent,
@@ -15,6 +23,7 @@ import {
   type RichTextDocument,
 } from './text-format';
 import { getAngleDiagramMarkup, type AngleDiagramKind } from './angle-diagram';
+import { isEnglishSubject, stripOptionPrefix } from '@/lib/project-utils';
 export interface TableEditCallbacks {
   onCellChange: (questionId: string, row: number, col: number, value: string, richDocument?: RichTextDocument) => void;
   onAddRow: (questionId: string) => void;
@@ -104,6 +113,8 @@ const getNumbering = (format: NumberingFormat | undefined, index: number): strin
   switch (format) {
     case 'english-numeric':
       return String(index + 1);
+    case 'english-alpha':
+      return String.fromCharCode(97 + (index % 26));
     case 'bangla-numeric':
       return (index + 1).toString().split('').map(d => banglaNumerals[parseInt(d)]).join('');
     case 'roman':
@@ -112,6 +123,24 @@ const getNumbering = (format: NumberingFormat | undefined, index: number): strin
     default:
       return banglaAlphabet[index % banglaAlphabet.length];
   }
+};
+
+type OptionLabelFormat = 'english-alpha' | 'bangla-alpha';
+
+const getOptionLabel = (format: OptionLabelFormat, index: number): string =>
+  format === 'english-alpha'
+    ? String.fromCharCode(97 + index)
+    : getNumbering('bangla-alpha', index);
+
+const getSubQuestionNumbering = (
+  mainQuestion: Question | undefined,
+  subQuestion: Question,
+  index: number
+): string => {
+  const format = mainQuestion?.numberingFormat;
+  if (format === null) return '';
+  if (format) return getNumbering(format, index);
+  return subQuestion.numberingLabel ?? getNumbering(undefined, index);
 };
 
 const renderMathToHtml = (content: string): string => {
@@ -366,7 +395,8 @@ const renderOptionsRows = (
     options: { id: string; text: string }[],
     rowRange: readonly [number, number] | null,
     mode: OptionsLayoutMode | 'measuring',
-    leftColumnWidth = 0
+    leftColumnWidth = 0,
+    optionLabelFormat: OptionLabelFormat = 'bangla-alpha'
 ): React.ReactNode => {
     if (rowRange && rowRange[1] < rowRange[0]) return null;
 
@@ -375,7 +405,7 @@ const renderOptionsRows = (
         if (!option) return null;
         return (
             <p key={option.id} className="min-w-0">
-                {getNumbering('bangla-alpha', index)}) <RichText content={option.text} />
+                {getOptionLabel(optionLabelFormat, index)}) <RichText content={stripOptionPrefix(option.text)} />
             </p>
         );
     };
@@ -411,7 +441,7 @@ const renderOptionsRows = (
             >
                 {chunk.map(({ opt, index }) => (
                     <p key={opt.id} className="min-w-0">
-                        {getNumbering('bangla-alpha', index)}) <RichText content={opt.text} />
+                        {getOptionLabel(optionLabelFormat, index)}) <RichText content={stripOptionPrefix(opt.text)} />
                     </p>
                 ))}
             </div>
@@ -439,16 +469,18 @@ const StaticOptionsGrid = ({
     rowRange,
     optionsInline,
     layoutMode,
+    optionLabelFormat = 'bangla-alpha',
 }: {
     options: { id: string; text: string }[];
     rowRange: readonly [number, number] | null;
     optionsInline: boolean;
     layoutMode?: OptionsLayoutMode;
+    optionLabelFormat?: OptionLabelFormat;
 }) => {
     const mode = layoutMode ?? (optionsInline ? 'single-line' : 'two-column');
     return (
         <div className="relative pl-6 mt-1">
-            <div className="w-full">{renderOptionsRows(options, rowRange, mode)}</div>
+            <div className="w-full">{renderOptionsRows(options, rowRange, mode, 0, optionLabelFormat)}</div>
         </div>
     );
 };
@@ -457,10 +489,12 @@ const MeasuredOptionsGrid = ({
     options,
     rowRange,
     optionsInline,
+    optionLabelFormat = 'bangla-alpha',
 }: {
     options: { id: string; text: string }[];
     rowRange: readonly [number, number] | null;
     optionsInline: boolean;
+    optionLabelFormat?: OptionLabelFormat;
 }) => {
     const layoutRef = React.useRef<HTMLDivElement>(null);
     const measureRef = React.useRef<HTMLDivElement>(null);
@@ -525,7 +559,7 @@ const MeasuredOptionsGrid = ({
     if (rowRange && rowRange[1] < rowRange[0]) return null;
     return (
         <div className="relative pl-6 mt-1">
-            <div ref={layoutRef} className="w-full">{renderOptionsRows(options, rowRange, layout.mode, layout.leftColumnWidth)}</div>
+            <div ref={layoutRef} className="w-full">{renderOptionsRows(options, rowRange, layout.mode, layout.leftColumnWidth, optionLabelFormat)}</div>
             <div
                 ref={measureRef}
                 aria-hidden="true"
@@ -537,7 +571,7 @@ const MeasuredOptionsGrid = ({
                         key={option.id}
                         style={{ display: 'inline-block', flex: 'none', width: 'max-content', maxWidth: 'none', margin: 0, whiteSpace: 'nowrap' }}
                     >
-                        {getNumbering('bangla-alpha', index)}) <RichText content={option.text} />
+                        {getOptionLabel(optionLabelFormat, index)}) <RichText content={stripOptionPrefix(option.text)} />
                     </p>
                 ))}
             </div>
@@ -551,18 +585,20 @@ const OptionsGrid = (props: {
     optionsInline: boolean;
     staticRender?: boolean;
     layoutMode?: OptionsLayoutMode;
+    optionLabelFormat?: OptionLabelFormat;
 }) => props.staticRender
     ? <StaticOptionsGrid {...props} />
-    : <MeasuredOptionsGrid options={props.options} rowRange={props.rowRange} optionsInline={props.optionsInline} />;
+    : <MeasuredOptionsGrid options={props.options} rowRange={props.rowRange} optionsInline={props.optionsInline} optionLabelFormat={props.optionLabelFormat} />;
 
 const renderOptionsGrid = (
     options: { id: string; text: string }[],
     rowRange: readonly [number, number] | null = null,
     optionsInline = false,
     staticRender = false,
-    layoutMode?: OptionsLayoutMode
+    layoutMode?: OptionsLayoutMode,
+    optionLabelFormat: OptionLabelFormat = 'bangla-alpha'
 ) => options.length > 0
-    ? <OptionsGrid options={options} rowRange={rowRange} optionsInline={optionsInline} staticRender={staticRender} layoutMode={layoutMode} />
+    ? <OptionsGrid options={options} rowRange={rowRange} optionsInline={optionsInline} staticRender={staticRender} layoutMode={layoutMode} optionLabelFormat={optionLabelFormat} />
     : null;
 
 const renderMcqStatements = (
@@ -596,7 +632,7 @@ const renderMcqStatements = (
   );
 };
 
-export const renderQuestionContent = (question: Question, questionIndex: number, allQuestions: Question[], showMainContent: boolean, subParts: SubPart[] = [], mainNumberingFormat: MainNumberingFormat = 'bangla-numeric', marksFormat: MarksFormat = 'bangla-numeric', tableEditCallbacks?: TableEditCallbacks | null, imageEditCallbacks?: ImageEditCallbacks | null, tableRows: readonly [number, number] | null = null, optionRows: readonly [number, number] | null = null, textBoxLines?: readonly [number, number] | null, formLines?: readonly [number, number] | null, stemLines?: readonly [number, number] | null, alternativeRange?: readonly [number, number] | null, mcqStatementRows?: readonly [number, number] | null, tableMaxWidth?: number, staticRender = false, optionLayout?: OptionsLayoutMode) => {
+export const renderQuestionContent = (question: Question, questionIndex: number, allQuestions: Question[], showMainContent: boolean, subParts: SubPart[] = [], mainNumberingFormat: MainNumberingFormat = 'bangla-numeric', marksFormat: MarksFormat = 'bangla-numeric', tableEditCallbacks?: TableEditCallbacks | null, imageEditCallbacks?: ImageEditCallbacks | null, tableRows: readonly [number, number] | null = null, optionRows: readonly [number, number] | null = null, textBoxLines?: readonly [number, number] | null, formLines?: readonly [number, number] | null, stemLines?: readonly [number, number] | null, alternativeRange?: readonly [number, number] | null, mcqStatementRows?: readonly [number, number] | null, tableMaxWidth?: number, staticRender = false, optionLayout?: OptionsLayoutMode, optionLabelFormat: OptionLabelFormat = 'bangla-alpha') => {
     if (question.type === 'or') {
         return (
             <div key={question.id} className="text-center font-bold my-2 question-item" data-question-id={question.id}>
@@ -823,7 +859,7 @@ export const renderQuestionContent = (question: Question, questionIndex: number,
                    return (
                      <div key={sq.id} className="subquestion-item pt-1" data-subquestion-id={sq.id}>
                     {p.content && (() => {
-                       const num = sq.numberingLabel ?? getNumbering(mainQuestionObj?.numberingFormat, sqIndex);
+                       const num = getSubQuestionNumbering(mainQuestionObj, sq, sqIndex);
                        const prefix = num ? `${num}) ` : '';
                        return (
                          <div className="subquestion-content">
@@ -855,14 +891,14 @@ export const renderQuestionContent = (question: Question, questionIndex: number,
                          </div>
                        );
                     })()}
-                   {sq.options && sq.options.length > 0 && renderOptionsGrid(sq.options, p.optionRows, sq.optionsInline, staticRender, p.optionLayout)}
+                   {sq.options && sq.options.length > 0 && renderOptionsGrid(sq.options, p.optionRows, sq.optionsInline, staticRender, p.optionLayout, optionLabelFormat)}
                  </div>
                );
             })}
           </div>
         )}
   
-        {(question.type !== 'mcq' || !question.subQuestions?.length) && question.options && question.options.length > 0 && (showMainContent || (!!optionRows && optionRows[0] <= optionRows[1])) && renderOptionsGrid(question.options, optionRows, question.optionsInline, staticRender, optionLayout)}
+        {(question.type !== 'mcq' || !question.subQuestions?.length) && question.options && question.options.length > 0 && (showMainContent || (!!optionRows && optionRows[0] <= optionRows[1])) && renderOptionsGrid(question.options, optionRows, question.optionsInline, staticRender, optionLayout, optionLabelFormat)}
       </div>
     );
 };
@@ -886,8 +922,13 @@ export const PaperPage = React.forwardRef<HTMLDivElement, { paper: Paper; pageCo
     );
 
     const allQuestionIds = allQuestions.filter(q => q.type !== 'section-header' && q.type !== 'image' && q.type !== 'or').map(q => q.id);
-    const headerRows = paper.headerTemplate && paper.headerTemplate.length > 0 ? paper.headerTemplate : null;
+    const headerRows = (paper.headerLayoutVersion ?? 1) < HEADER_LAYOUT_VERSION
+        ? defaultHeaderTemplate()
+        : paper.headerTemplate && paper.headerTemplate.length > 0
+            ? paper.headerTemplate
+            : null;
     const logoUrl = paper.logoUrl?.trim() ?? '';
+    const optionLabelFormat: OptionLabelFormat = isEnglishSubject(paper.subject) ? 'english-alpha' : 'bangla-alpha';
 
     // Leading school/exam rows form the "brand" block. When a logo is set it is
     // rendered to the left of that block, with the rows stacked to its right.
@@ -897,7 +938,8 @@ export const PaperPage = React.forwardRef<HTMLDivElement, { paper: Paper; pageCo
             brandRowCount < headerRows.length &&
             headerRows[brandRowCount].cells.length === 1 &&
             (headerRows[brandRowCount].cells[0].kind === 'school' ||
-                headerRows[brandRowCount].cells[0].kind === 'examTitle')
+                headerRows[brandRowCount].cells[0].kind === 'examTitle' ||
+                headerRows[brandRowCount].cells[0].kind === 'text')
         ) {
             brandRowCount += 1;
         }
@@ -927,7 +969,7 @@ export const PaperPage = React.forwardRef<HTMLDivElement, { paper: Paper; pageCo
                                 textAlign: cell.align ?? 'left',
                                 fontSize: cell.size ? `${cell.size}pt` : undefined,
                                 fontWeight: cell.bold ? 700 : undefined,
-                                fontFamily: cell.kind === 'school' ? "'Noto Serif Bengali', 'SolaimanLipi', serif" : undefined,
+                                fontFamily: "'Noto Serif Bengali', 'SolaimanLipi', serif",
                                 textDecoration: cell.underline ? 'underline' : undefined,
                                 textDecorationSkipInk: cell.underline ? 'none' : undefined,
                                 textUnderlineOffset: cell.underline ? '3px' : undefined,
@@ -993,17 +1035,17 @@ export const PaperPage = React.forwardRef<HTMLDivElement, { paper: Paper; pageCo
                 ) : (
                     <>
                         <header className="text-center mb-6 preview-header">
-                            <h1 className="text-xl font-bold bengali-school-name">{paper.schoolName}</h1>
-                            <h2 className="text-lg">{paper.examTitle}</h2>
+                            <h1 className="text-xl font-bold bengali-school-name">{PAPER_HEADER.school}</h1>
+                            <h2 className="text-lg">{PAPER_HEADER.examTitle}</h2>
                         </header>
 
-                        <div className="flex justify-between text-sm mb-6">
+                        <div className="flex justify-center gap-8 text-sm mb-6">
                             <p>শ্রেণি : {gradeLabel(paper.grade)}</p>
                             <p>বিষয় : {subjectLabel(paper.subject)}</p>
                         </div>
                         <div className="flex justify-between text-sm mb-6">
-                            <p>সময় : {paper.timeAllowed}</p>
-                            <p>পূর্ণমান : {paper.totalMarks}</p>
+                            <p>সময় : {PAPER_HEADER.time}</p>
+                            <p>পূর্ণমান : {PAPER_HEADER.marks}</p>
                         </div>
                         {paper.notes && (
                             <div className="text-center text-sm font-semibold mb-6">
@@ -1031,7 +1073,7 @@ export const PaperPage = React.forwardRef<HTMLDivElement, { paper: Paper; pageCo
                             liveQuestion.subQuestions?.find((sub) => sub.id === part.sub.id) ?? part.sub;
                         return { ...part, sub: liveSub };
                     });
-                    return renderQuestionContent(liveQuestion, questionNumber, allQuestions, content.showMainContent, liveSubParts, paper.mainNumberingFormat, paper.marksFormat, tableEditCallbacks, imageEditCallbacks, content.tableRows ?? null, content.optionRows ?? null, content.textBoxLines, content.formLines, content.stemLines, content.alternativeRange, content.mcqStatementRows, tableMaxWidth, staticRender, content.optionLayout);
+                    return renderQuestionContent(liveQuestion, questionNumber, allQuestions, content.showMainContent, liveSubParts, paper.mainNumberingFormat, paper.marksFormat, tableEditCallbacks, imageEditCallbacks, content.tableRows ?? null, content.optionRows ?? null, content.textBoxLines, content.formLines, content.stemLines, content.alternativeRange, content.mcqStatementRows, tableMaxWidth, staticRender, content.optionLayout, optionLabelFormat);
                 })}
             </main>
         </div>

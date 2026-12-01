@@ -37,9 +37,10 @@ import 'katex/dist/katex.min.css';
 import LatexRenderer from './LatexRenderer';
 import { migrateLocalDataIfNeeded } from '@/lib/local-migration';
 import { readPaperDefaults, readWorkspaceSettings } from '@/lib/paper-defaults';
+import { isEnglishSubject } from '@/lib/project-utils';
 import { cn } from '@/lib/utils';
 import { ToastAction } from '@/components/ui/toast';
-import { Copy, Undo2, Redo2, Eye, Download, PanelRight, Keyboard, ScanText, Sun, Moon } from 'lucide-react';
+import { Copy, Undo2, Redo2, Eye, EyeOff, Download, PanelRight, Keyboard, ScanText, Sun, Moon } from 'lucide-react';
 import CommandPalette, { type PaletteCommand } from './CommandPalette';
 import ShortcutsDialog from './ShortcutsDialog';
 import InsertPanel from './InsertPanel';
@@ -440,9 +441,9 @@ const readImageAsDataUrl = (file: File, maxDim = 1600, quality = 0.85): Promise<
 
 
 
-export type NumberingFormat = 'english-numeric' | 'bangla-alpha' | 'bangla-numeric' | 'roman' | null;
+export type NumberingFormat = 'english-numeric' | 'english-alpha' | 'bangla-alpha' | 'bangla-numeric' | 'roman' | null;
 
-export type MainNumberingFormat = 'english-numeric' | 'bangla-numeric' | 'roman' | null;
+export type MainNumberingFormat = 'english-numeric' | 'english-alpha' | 'bangla-numeric' | 'roman' | null;
 
 export type MarksFormat = 'bangla-numeric' | 'english-numeric';
 export type McqOptionType = 'standard' | 'statement-combination';
@@ -467,6 +468,7 @@ export interface Question {
   subQuestions?: Question[];
   alternatives?: (string | QuestionAlternative)[];
   numberingFormat?: NumberingFormat | null;
+  hideMainNumber?: boolean;
   tableData?: string[][];
   tableDataRich?: (RichTextDocument | null)[][];
   tableBorderMode?: 'grid' | 'box';
@@ -1651,6 +1653,33 @@ function EditorPage() {
     }));
   };
 
+  const setOptionCount = (questionId: string, count: number, subQuestionId?: string) => {
+    setPaper(prev => produce(prev, draft => {
+      if (!draft) return;
+      const q = draft.questions.find(q => q.id === questionId);
+      if (!q) return;
+
+      const target = subQuestionId
+        ? q.subQuestions?.find(sq => sq.id === subQuestionId)
+        : q;
+      if (!target) return;
+
+      const current = target.options ?? [];
+      if (count === current.length) return;
+
+      if (count < current.length) {
+        target.options = current.slice(0, count);
+        return;
+      }
+
+      const additions = Array.from({ length: count - current.length }, () => ({
+        id: generateId('opt'),
+        text: 'New Option',
+      }));
+      target.options = [...current, ...additions];
+    }));
+  };
+
   const updateMcqOptionType = (questionId: string, subQuestionId: string | undefined, type: McqOptionType) => {
     const newOptionIds = MCQ_COMBINATION_OPTIONS.map(() => generateId('opt'));
     setPaper(prev => produce(prev, draft => {
@@ -1809,6 +1838,8 @@ function EditorPage() {
     switch (format) {
       case 'english-numeric':
         return String(index + 1);
+      case 'english-alpha':
+        return String.fromCharCode(97 + (index % 26));
       case 'bangla-numeric':
         return (index + 1).toString().split('').map(d => banglaNumerals[parseInt(d)]).join('');
       case 'roman':
@@ -1818,6 +1849,18 @@ function EditorPage() {
       default:
         return banglaAlphabet[index % banglaAlphabet.length];
     }
+  };
+
+  const getSubQuestionNumbering = (
+    mainQuestion: Question,
+    subQuestion: Question,
+    index: number
+  ): string => {
+    if (mainQuestion.numberingFormat === null) return '';
+    if (mainQuestion.numberingFormat) {
+      return getNumbering(mainQuestion.numberingFormat, index);
+    }
+    return subQuestion.numberingLabel ?? getNumbering(undefined, index);
   };
 
   const moveQuestion = (index: number, direction: 'up' | 'down') => {
@@ -2059,6 +2102,15 @@ case 'fill-in-the-blanks':
         <button type="button" className={btn} title="কপি করুন (Ctrl+D)" aria-label="কপি করুন" onClick={() => duplicateQuestion(q.id)}>
           <Copy className="size-3.5" />
         </button>
+        <button
+          type="button"
+          className={btn}
+          title={q.hideMainNumber ? 'প্রশ্ন নম্বর দেখান' : 'প্রশ্ন নম্বর লুকান'}
+          aria-label={q.hideMainNumber ? 'প্রশ্ন নম্বর দেখান' : 'প্রশ্ন নম্বর লুকান'}
+          onClick={() => handleQuestionChange(q.id, 'hideMainNumber', !q.hideMainNumber)}
+        >
+          {q.hideMainNumber ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+        </button>
         <span className="mx-0.5 h-4 w-px bg-white/10" />
         <button type="button" className={cn(btn, 'hover:bg-red-500/15 hover:text-red-400')} title="মুছুন (Alt+X)" aria-label="মুছুন" onClick={() => deleteWithUndo(q.id)}>
           <Trash2 className="size-3.5" />
@@ -2102,7 +2154,10 @@ case 'fill-in-the-blanks':
           {questionActions(index)}
           <div className="flex items-start justify-between">
             <Label className="font-bold pt-1.5">{(() => {
-              const num = question.numberingLabel ?? getNumbering(paper.mainNumberingFormat === undefined ? 'bangla-numeric' : paper.mainNumberingFormat, questionNumber - 1);
+              const mainFormat = paper.mainNumberingFormat === undefined ? 'bangla-numeric' : paper.mainNumberingFormat;
+              const num = question.hideMainNumber || mainFormat === null
+                ? ''
+                : (question.numberingLabel ?? getNumbering(mainFormat, questionNumber - 1));
               return num ? `${num}.` : '';
             })()}</Label>
             <div className="flex-1 ml-2">
@@ -2201,6 +2256,7 @@ case 'fill-in-the-blanks':
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="english-numeric">1, 2, 3</SelectItem>
+                        <SelectItem value="english-alpha">a, b, c</SelectItem>
                         <SelectItem value="bangla-alpha">ক, খ, গ</SelectItem>
                         <SelectItem value="bangla-numeric">১, ২, ৩</SelectItem>
                         <SelectItem value="roman">i, ii, iii</SelectItem>
@@ -2241,7 +2297,7 @@ case 'fill-in-the-blanks':
             {question.subQuestions?.map((sq, sqIndex) => (
                 <div key={sq.id} data-sub-question-id={sq.id} className="flex items-start gap-2 pt-2">
                 <span className="font-semibold pt-2">{(() => {
-                  const num = sq.numberingLabel ?? getNumbering(question.numberingFormat, sqIndex);
+                  const num = getSubQuestionNumbering(question, sq, sqIndex);
                   return num ? `${num})` : '';
                 })()}</span>
                 <div className="flex-grow space-y-2">
@@ -2285,9 +2341,8 @@ case 'fill-in-the-blanks':
                   {question.type === 'creative' && (
                     <div className="flex items-center justify-end gap-2">
                       <Label htmlFor={`marks-${sq.id}`} className="text-xs text-slate-600 dark:text-slate-300">
-                        {sq.numberingLabel ??
-                          getNumbering(question.numberingFormat, sqIndex) ??
-                          ['ক', 'খ', 'গ', 'ঘ'][sqIndex] ??
+                        {getSubQuestionNumbering(question, sq, sqIndex) ||
+                          ['ক', 'খ', 'গ', 'ঘ'][sqIndex] ||
                           sqIndex + 1}{' '}
                         নম্বর:
                       </Label>
@@ -2387,11 +2442,39 @@ case 'fill-in-the-blanks':
           )}
 
           <div className="space-y-2 group/sub">
-            <p className="text-xs font-medium text-slate-400">বিকল্প</p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-medium text-slate-400">বিকল্প</p>
+              {target.mcqOptionType !== 'statement-combination' && (
+                <div className="flex items-center gap-1.5">
+                  <Label htmlFor={`mcq-option-count-${target.id}`} className="text-[11px] text-slate-500">
+                    অপশন সংখ্যা
+                  </Label>
+                  <Select
+                    value={String(target.options?.length ?? 4)}
+                    onValueChange={(value) => setOptionCount(question.id, Number(value), subQuestionId)}
+                  >
+                    <SelectTrigger id={`mcq-option-count-${target.id}`} className="h-7 w-16 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {[2, 3, 4, 5, 6, 7, 8].map((count) => (
+                        <SelectItem key={count} value={String(count)}>
+                          {count}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+            </div>
             <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
               {target.options?.map((option, optionIndex) => (
                 <div key={option.id} className="flex items-center gap-2">
-                  <span className="font-semibold">{getNumbering('bangla-alpha', optionIndex)})</span>
+                  <span className="font-semibold">
+                    {isEnglishSubject(paper.subject)
+                      ? `${String.fromCharCode(97 + optionIndex)})`
+                      : `${getNumbering('bangla-alpha', optionIndex)})`}
+                  </span>
                   <Input
                     data-option-id={option.id}
                     data-composition-field

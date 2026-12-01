@@ -37,7 +37,14 @@ export const HEADER_ROW_LAYOUTS: { value: HeaderRowLayout; label: string }[] = [
   { value: 'center', label: 'মাঝে' },
 ];
 
-export const HEADER_LAYOUT_VERSION = 2;
+export const HEADER_LAYOUT_VERSION = 3;
+
+export const PAPER_HEADER = {
+  school: 'জননী কিন্ডারগার্টেন',
+  examTitle: 'বার্ষিক পরীক্ষা ২০২৬',
+  time: '৩ ঘণ্টা',
+  marks: '১০০',
+} as const;
 
 export interface HeaderFieldSource {
   schoolName: string;
@@ -72,12 +79,20 @@ export const HEADER_KINDS: { value: HeaderCellKind; label: string; text: boolean
 
 const subjectMap: { [key: string]: string } = {
   bangla: 'বাংলা',
-  english: 'English',
+  english: 'ইংরেজি',
   math: 'গণিত',
+  mathematics: 'গণিত',
   science: 'বিজ্ঞান',
+  physics: 'পদার্থবিজ্ঞান',
+  chemistry: 'রসায়ন',
+  biology: 'জীববিজ্ঞান',
+  ict: 'তথ্য ও যোগাযোগ প্রযুক্তি',
+  religion: 'ধর্ম',
+  'social science': 'সমাজবিজ্ঞান',
 };
 
-export const subjectLabel = (key: string) => subjectMap[key] || key;
+export const subjectLabel = (key: string) =>
+  subjectMap[key.trim().toLowerCase()] || key;
 export const gradeLabel = (key: string) => formatClassOrdinal(key);
 
 let idCounter = 0;
@@ -87,12 +102,29 @@ export const defaultHeaderTemplate = (): HeaderRow[] => [
   {
     id: newId('hr'),
     layout: 'center',
-    cells: [{ id: newId('hc'), kind: 'school', align: 'center', bold: true, size: 20 }],
+    cells: [
+      {
+        id: newId('hc'),
+        kind: 'text',
+        text: PAPER_HEADER.school,
+        align: 'center',
+        bold: true,
+        size: 20,
+      },
+    ],
   },
   {
     id: newId('hr'),
     layout: 'center',
-    cells: [{ id: newId('hc'), kind: 'examTitle', align: 'center', size: 12 }],
+    cells: [
+      {
+        id: newId('hc'),
+        kind: 'text',
+        text: PAPER_HEADER.examTitle,
+        align: 'center',
+        size: 14,
+      },
+    ],
   },
   {
     id: newId('hr'),
@@ -106,8 +138,20 @@ export const defaultHeaderTemplate = (): HeaderRow[] => [
     id: newId('hr'),
     layout: 'spread',
     cells: [
-      { id: newId('hc'), kind: 'time', align: 'left', size: 12 },
-      { id: newId('hc'), kind: 'marks', align: 'right', size: 12 },
+      {
+        id: newId('hc'),
+        kind: 'text',
+        text: `সময় : ${PAPER_HEADER.time}`,
+        align: 'left',
+        size: 12,
+      },
+      {
+        id: newId('hc'),
+        kind: 'text',
+        text: `পূর্ণমান : ${PAPER_HEADER.marks}`,
+        align: 'right',
+        size: 12,
+      },
     ],
   },
 ];
@@ -120,11 +164,12 @@ const headerSignature = (rows: HeaderRow[]) =>
 // Upgrades papers saved with the old default layout (subject/marks on one
 // spread row, class/time on the next) to the centered reference layout, and
 // makes sure every row has an explicit layout. When `resetBrandStyling` is set
-// the school name is restored to the plain (non-underlined) brand style.
+// the paper is moved to the current fixed school header.
 export const normalizeHeaderTemplate = (
   rows?: HeaderRow[] | null,
   resetBrandStyling = false
 ): HeaderRow[] => {
+  if (resetBrandStyling) return defaultHeaderTemplate();
   if (!rows || rows.length === 0) return defaultHeaderTemplate();
 
   if (headerSignature(rows) === legacyDefaultSignature) {

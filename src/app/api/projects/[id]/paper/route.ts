@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import type { Prisma } from '@prisma/client';
 import { auth } from '@/auth';
 import { prisma } from '@/lib/prisma';
+import { normalizePaperMarks } from '@/lib/project-utils';
 import { isPrismaError } from '@/lib/project-server';
 
 export const runtime = 'nodejs';
@@ -31,6 +32,7 @@ export async function PUT(request: Request, { params }: RouteContext) {
     }
 
     const payload = paper as Record<string, unknown>;
+    const normalizedPaper = normalizePaperMarks(payload);
     const name =
       typeof payload.examTitle === 'string' && payload.examTitle.trim()
         ? payload.examTitle
@@ -51,8 +53,8 @@ export async function PUT(request: Request, { params }: RouteContext) {
       }),
       prisma.paper.upsert({
         where: { projectId: id },
-        create: { projectId: id, data: paper as Prisma.InputJsonValue },
-        update: { data: paper as Prisma.InputJsonValue },
+        create: { projectId: id, data: normalizedPaper as Prisma.InputJsonValue },
+        update: { data: normalizedPaper as Prisma.InputJsonValue },
       }),
     ]);
 
