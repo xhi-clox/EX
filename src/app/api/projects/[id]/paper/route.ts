@@ -26,13 +26,26 @@ export async function PUT(request: Request, { params }: RouteContext) {
 
     const existing = await prisma.project.findFirst({
       where: { id, userId: session.user.id },
+      include: { paper: { select: { data: true } } },
     });
     if (!existing) {
       return NextResponse.json({ error: 'Project not found.' }, { status: 404 });
     }
 
     const payload = paper as Record<string, unknown>;
-    const normalizedPaper = normalizePaperMarks(payload);
+    const existingPaperData =
+      existing.paper?.data &&
+      typeof existing.paper.data === 'object' &&
+      !Array.isArray(existing.paper.data)
+        ? (existing.paper.data as Record<string, unknown>)
+        : null;
+    // Older editor tabs do not send layout settings. Preserve the saved settings
+    // instead of letting their autosave erase the user's font/spacing choices.
+    const payloadWithSettings =
+      payload.settings === undefined && existingPaperData?.settings !== undefined
+        ? { ...payload, settings: existingPaperData.settings }
+        : payload;
+    const normalizedPaper = normalizePaperMarks(payloadWithSettings);
     const name =
       typeof payload.examTitle === 'string' && payload.examTitle.trim()
         ? payload.examTitle

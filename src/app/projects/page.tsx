@@ -4,9 +4,12 @@ import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
+  ArrowLeft,
   BookOpen,
+  ChevronRight,
   FileQuestion,
   Folder,
+  FolderPlus,
   LayoutGrid,
   List,
   Loader2,
@@ -136,6 +139,13 @@ function ProjectsPage() {
     [groups, folderId]
   );
   const projectCountInFolder = projects.filter((project) => (project.groupId ?? null) === folderId).length;
+  const activeFolder = folderId
+    ? groups.find((group) => group.id === folderId) ?? null
+    : null;
+  const parentFolderId = activeFolder?.parentId ?? null;
+  const parentFolder = parentFolderId
+    ? groups.find((group) => group.id === parentFolderId) ?? null
+    : null;
   const folderPath = useMemo(() => {
     const path: ProjectGroup[] = [];
     let current = groups.find((group) => group.id === folderId);
@@ -217,8 +227,8 @@ function ProjectsPage() {
 
   return (
     <DashboardShell
-      title="Projects"
-      eyebrow="Your paper library"
+      title={activeFolder?.name ?? 'Projects'}
+      eyebrow={activeFolder ? 'Paper folder' : 'Your paper library'}
       actions={
         <Button
           onClick={() => {
@@ -232,25 +242,99 @@ function ProjectsPage() {
       }
     >
       <div className="grid gap-5">
-        <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {statCards.map((stat) => (
-            <div
-              key={stat.label}
-              className="rounded-2xl border border-[#d7e5e1] bg-white p-4 shadow-[0_8px_22px_rgba(23,52,58,0.04)]"
-            >
-              <div className="mb-3 flex items-center justify-between">
-                <span className={cn('flex size-9 items-center justify-center rounded-xl', stat.tone)}>
-                  <stat.icon className="size-4" />
-                </span>
+        {activeFolder ? (
+          <section className="overflow-hidden rounded-2xl border border-[#d7e5e1] bg-white shadow-[0_10px_30px_rgba(23,52,58,0.05)]">
+            <div className="flex flex-col gap-4 p-4 sm:p-5 lg:flex-row lg:items-start lg:justify-between">
+              <div className="min-w-0">
+                <button
+                  type="button"
+                  onClick={() => openFolder(parentFolderId)}
+                  className="mb-3 inline-flex max-w-full items-center gap-2 rounded-lg border border-[#d1e2de] bg-[#f4f9f7] px-3 py-1.5 text-xs font-bold text-[#587174] transition-colors hover:border-[#a9d6ce] hover:bg-[#e8f2ef] hover:text-[#0f766e]"
+                >
+                  <ArrowLeft className="size-4 shrink-0" />
+                  <span className="truncate">
+                    Back to {parentFolder?.name ?? 'All papers'}
+                  </span>
+                </button>
+                <div className="flex items-start gap-3">
+                  <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-[#e3f2ee] text-[#0f766e]">
+                    <Folder className="size-6" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#829697]">
+                      Folder
+                    </p>
+                    <h2 className="truncate text-xl font-bold tracking-[-0.02em] text-[#102f35] sm:text-2xl">
+                      {activeFolder.name}
+                    </h2>
+                    <p className="mt-1 text-xs font-semibold text-[#6b8385]">
+                      {projectCountInFolder} paper{projectCountInFolder === 1 ? '' : 's'} ·{' '}
+                      {childGroups.length} subfolder{childGroups.length === 1 ? '' : 's'}
+                    </p>
+                  </div>
+                </div>
               </div>
-              <p className="text-2xl font-bold tracking-[-0.03em] text-[#102f35]">
-                {stat.value}
-              </p>
-              <p className="mt-0.5 text-xs font-bold text-[#4f6d6f]">{stat.label}</p>
-              <p className="text-[11px] text-[#829697]">{stat.detail}</p>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setGroupName('');
+                  setGroupDialogOpen(true);
+                }}
+                className="h-10 shrink-0 border-[#d1e2de] bg-white text-xs font-bold text-[#587174] hover:bg-[#f0f8f6]"
+              >
+                <FolderPlus className="size-3.5" /> New subfolder
+              </Button>
             </div>
-          ))}
-        </section>
+            <nav
+              aria-label="Folder path"
+              className="flex flex-wrap items-center gap-1 border-t border-[#e8efed] bg-[#f9fcfb] px-4 py-2.5 text-xs sm:px-5"
+            >
+              <button
+                type="button"
+                onClick={() => openFolder(null)}
+                className="rounded-md px-2 py-1 font-bold text-[#6b8385] hover:bg-[#f0f8f6] hover:text-[#0f766e]"
+              >
+                All papers
+              </button>
+              {folderPath.map((folder, index) => (
+                <span key={folder.id} className="flex items-center gap-1">
+                  <span className="text-[#9aacab]">/</span>
+                  <button
+                    type="button"
+                    onClick={() => openFolder(folder.id)}
+                    className={cn(
+                      'rounded-md px-2 py-1 font-bold hover:bg-[#f0f8f6] hover:text-[#0f766e]',
+                      index === folderPath.length - 1 ? 'text-[#17343a]' : 'text-[#6b8385]'
+                    )}
+                  >
+                    {folder.name}
+                  </button>
+                </span>
+              ))}
+            </nav>
+          </section>
+        ) : (
+          <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {statCards.map((stat) => (
+              <div
+                key={stat.label}
+                className="rounded-2xl border border-[#d7e5e1] bg-white p-4 shadow-[0_8px_22px_rgba(23,52,58,0.04)]"
+              >
+                <div className="mb-3 flex items-center justify-between">
+                  <span className={cn('flex size-9 items-center justify-center rounded-xl', stat.tone)}>
+                    <stat.icon className="size-4" />
+                  </span>
+                </div>
+                <p className="text-2xl font-bold tracking-[-0.03em] text-[#102f35]">
+                  {stat.value}
+                </p>
+                <p className="mt-0.5 text-xs font-bold text-[#4f6d6f]">{stat.label}</p>
+                <p className="text-[11px] text-[#829697]">{stat.detail}</p>
+              </div>
+            ))}
+          </section>
+        )}
 
         <section className="rounded-2xl border border-[#d7e5e1] bg-white shadow-[0_10px_30px_rgba(23,52,58,0.05)]">
           <div className="flex flex-col gap-3 border-b border-[#e8efed] p-4 lg:flex-row lg:items-center">
@@ -303,7 +387,8 @@ function ProjectsPage() {
                 }}
                 className="h-10 border-[#d1e2de] bg-white text-xs font-bold text-[#587174] hover:bg-[#f0f8f6]"
               >
-                <Folder className="size-3.5" /> New folder
+                <FolderPlus className="size-3.5" />{' '}
+                {activeFolder ? 'New subfolder' : 'New folder'}
               </Button>
 
               <Select value={sort} onValueChange={(value) => setSort(value as SortKey)}>
@@ -362,49 +447,6 @@ function ProjectsPage() {
           </div>
 
           <div className="p-4">
-            <div className="mb-3 flex items-center justify-between px-1">
-              <p className="text-xs font-bold text-[#4f6d6f]">
-                {isLoaded
-                  ? `${filtered.length} of ${projectCountInFolder} paper${projectCountInFolder === 1 ? '' : 's'}`
-                  : 'Loading papers…'}
-              </p>
-              {isLoaded && projects.length > 0 && (
-                <p className="text-[11px] text-[#829697]">
-                  Tip: open a folder to see its papers and subfolders.
-                </p>
-              )}
-            </div>
-
-            {isLoaded && (
-              <nav aria-label="Folder path" className="mb-4 flex flex-wrap items-center gap-1 text-xs">
-                <button
-                  type="button"
-                  onClick={() => openFolder(null)}
-                  className={cn(
-                    'rounded-md px-2 py-1 font-bold hover:bg-[#f0f8f6] hover:text-[#0f766e]',
-                    folderId ? 'text-[#6b8385]' : 'text-[#17343a]'
-                  )}
-                >
-                  All papers
-                </button>
-                {folderPath.map((folder, index) => (
-                  <span key={folder.id} className="flex items-center gap-1">
-                    <span className="text-[#9aacab]">/</span>
-                    <button
-                      type="button"
-                      onClick={() => openFolder(folder.id)}
-                      className={cn(
-                        'rounded-md px-2 py-1 font-bold hover:bg-[#f0f8f6] hover:text-[#0f766e]',
-                        index === folderPath.length - 1 ? 'text-[#17343a]' : 'text-[#6b8385]'
-                      )}
-                    >
-                      {folder.name}
-                    </button>
-                  </span>
-                ))}
-              </nav>
-            )}
-
             {!isLoaded ? (
               <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                 {[0, 1, 2, 3, 4, 5].map((index) => (
@@ -442,38 +484,119 @@ function ProjectsPage() {
                   </Link>
                 </div>
               </div>
-            ) : filtered.length === 0 && childGroups.length === 0 ? (
+            ) : filtered.length === 0 && (childGroups.length === 0 || hasFilters) ? (
               <div className="flex min-h-[220px] flex-col items-center justify-center rounded-xl border border-dashed border-[#cdddda] bg-[#f8fbfa] px-6 py-8 text-center">
-                <p className="text-sm font-bold text-[#294b50]">No papers match these filters</p>
-                <p className="mt-1 text-xs text-[#829697]">
-                  Try a different search term, subject or class.
+                <span className="mb-3 flex size-10 items-center justify-center rounded-xl bg-[#e3f2ee] text-[#0f766e]">
+                  <FileQuestion className="size-5" />
+                </span>
+                <p className="text-sm font-bold text-[#294b50]">
+                  {hasFilters ? 'No papers match these filters' : 'No papers in this folder yet'}
                 </p>
-                <button
-                  type="button"
-                  onClick={clearFilters}
-                  className="mt-3 text-xs font-bold text-[#0f766e] hover:text-[#115e59]"
-                >
-                  Clear all filters
-                </button>
+                <p className="mt-1 text-xs text-[#829697]">
+                  {hasFilters
+                    ? 'Try a different search term, subject or class.'
+                    : 'Create a new paper or move an existing one into this folder.'}
+                </p>
+                {hasFilters ? (
+                  <button
+                    type="button"
+                    onClick={clearFilters}
+                    className="mt-3 text-xs font-bold text-[#0f766e] hover:text-[#115e59]"
+                  >
+                    Clear all filters
+                  </button>
+                ) : (
+                  <Button
+                    onClick={() => {
+                      setNextStep(null);
+                      setCreateOpen(true);
+                    }}
+                    className="mt-3 h-9 bg-[#0f766e] text-xs text-white hover:bg-[#115e59]"
+                  >
+                    <Plus className="size-3.5" /> Create paper
+                  </Button>
+                )}
               </div>
             ) : view === 'grid' ? (
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-                {childGroups.map((folder) => (
-                  <button
-                    key={folder.id}
-                    type="button"
-                    onClick={() => openFolder(folder.id)}
-                    className="flex min-h-[112px] flex-col justify-between rounded-xl border border-[#dce9e5] bg-[#f7fbf9] p-4 text-left transition-colors hover:border-[#a9d6ce] hover:bg-white hover:shadow-[0_8px_20px_rgba(23,52,58,0.07)]"
-                  >
-                    <span className="flex size-10 items-center justify-center rounded-xl bg-[#e3f2ee] text-[#0f766e]">
-                      <Folder className="size-5" />
-                    </span>
-                    <span className="mt-3 block min-w-0">
-                      <span className="block truncate text-sm font-bold text-[#17343a]">{folder.name}</span>
-                      <span className="text-[11px] text-[#829697]">Open folder</span>
-                    </span>
-                  </button>
-                ))}
+              <div className="grid gap-5">
+                {childGroups.length > 0 && (
+                  <section>
+                    <div className="mb-2.5 flex items-end justify-between gap-3 px-1">
+                      <div className="flex items-center gap-2">
+                        <span className="flex size-7 items-center justify-center rounded-lg bg-[#e3f2ee] text-[#0f766e]">
+                          <Folder className="size-3.5" />
+                        </span>
+                        <div>
+                          <h2 className="text-sm font-bold text-[#17343a]">Folders</h2>
+                          <p className="text-[11px] text-[#829697]">
+                            {childGroups.length} folder{childGroups.length === 1 ? '' : 's'} in this
+                            location
+                          </p>
+                        </div>
+                      </div>
+                      <p className="hidden text-[11px] text-[#829697] sm:block">
+                        Open a folder to see its contents
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                      {childGroups.map((folder) => {
+                        const papersCount = projects.filter(
+                          (project) => (project.groupId ?? null) === folder.id
+                        ).length;
+                        const nestedCount = groups.filter(
+                          (group) => group.parentId === folder.id
+                        ).length;
+                        return (
+                          <button
+                            key={folder.id}
+                            type="button"
+                            onClick={() => openFolder(folder.id)}
+                            className="group flex items-center gap-3 rounded-xl border border-[#dce9e5] bg-[#f7fbf9] p-3.5 text-left transition-colors hover:border-[#a9d6ce] hover:bg-white hover:shadow-[0_8px_20px_rgba(23,52,58,0.07)]"
+                          >
+                            <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-[#e3f2ee] text-[#0f766e]">
+                              <Folder className="size-5" />
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-bold text-[#17343a]">
+                                {folder.name}
+                              </span>
+                              <span className="mt-0.5 block text-[11px] text-[#829697]">
+                                {papersCount} paper{papersCount === 1 ? '' : 's'} · {nestedCount}{' '}
+                                subfolder{nestedCount === 1 ? '' : 's'}
+                              </span>
+                            </span>
+                            <ChevronRight className="size-4 shrink-0 text-[#9aacab] transition-transform group-hover:translate-x-0.5 group-hover:text-[#0f766e]" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+                <section>
+                  <div className="mb-2.5 flex items-end justify-between gap-3 px-1">
+                    <div className="flex items-center gap-2">
+                      <span className="flex size-7 items-center justify-center rounded-lg bg-[#fff1dc] text-[#c77b22]">
+                        <FileQuestion className="size-3.5" />
+                      </span>
+                      <div>
+                        <h2 className="text-sm font-bold text-[#17343a]">Papers</h2>
+                        <p className="text-[11px] text-[#829697]">
+                          {filtered.length} of {projectCountInFolder} paper
+                          {projectCountInFolder === 1 ? '' : 's'}
+                        </p>
+                      </div>
+                    </div>
+                    {hasFilters && (
+                      <button
+                        type="button"
+                        onClick={clearFilters}
+                        className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-[#6b8385] hover:bg-[#f0f8f6] hover:text-[#0f766e]"
+                      >
+                        <X className="size-3" /> Clear filters
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
                 {filtered.map((project) => {
                   const tone = subjectTone(project.subject);
                   const questions = project.questionCount ?? 0;
@@ -583,38 +706,101 @@ function ProjectsPage() {
                       </div>
                     </article>
                   );
-                })}
+                    })}
+                  </div>
+                </section>
               </div>
             ) : (
-              <div className="overflow-hidden rounded-xl border border-[#e4ecea]">
-                <div className="hidden grid-cols-[minmax(0,1fr)_110px_80px_90px_120px_44px] items-center gap-3 border-b border-[#e4ecea] bg-[#f7faf9] px-4 py-2.5 text-[10px] font-bold uppercase tracking-[0.12em] text-[#8aa0a0] md:grid">
-                  <span>Paper</span>
-                  <span>Subject</span>
-                  <span>Class</span>
-                  <span>Questions</span>
-                  <span>Updated</span>
-                  <span className="sr-only">Actions</span>
-                </div>
-                {childGroups.map((folder) => (
-                  <button
-                    key={folder.id}
-                    type="button"
-                    onClick={() => openFolder(folder.id)}
-                    className="grid w-full grid-cols-[minmax(0,1fr)_44px] items-center gap-3 border-b border-[#edf2f0] bg-[#f9fcfb] px-4 py-3 text-left hover:bg-[#f0f8f6] md:grid-cols-[minmax(0,1fr)_110px_80px_90px_120px_44px]"
-                  >
-                    <span className="flex min-w-0 items-center gap-2 text-sm font-bold text-[#29484d]">
-                      <Folder className="size-4 shrink-0 text-[#0f766e]" />
-                      <span className="truncate">{folder.name}</span>
-                    </span>
-                    <span className="hidden text-xs text-[#829697] md:block">Folder</span>
-                    <span className="hidden text-xs text-[#829697] md:block">
-                      {groups.filter((group) => group.parentId === folder.id).length} subfolders
-                    </span>
-                    <span className="hidden text-xs font-bold text-[#0f766e] md:block">Open</span>
-                    <span className="hidden md:block" />
-                    <span className="md:hidden" />
-                  </button>
-                ))}
+              <div className="grid gap-5">
+                {childGroups.length > 0 && (
+                  <section>
+                    <div className="mb-2.5 flex items-end justify-between gap-3 px-1">
+                      <div className="flex items-center gap-2">
+                        <span className="flex size-7 items-center justify-center rounded-lg bg-[#e3f2ee] text-[#0f766e]">
+                          <Folder className="size-3.5" />
+                        </span>
+                        <div>
+                          <h2 className="text-sm font-bold text-[#17343a]">Folders</h2>
+                          <p className="text-[11px] text-[#829697]">
+                            {childGroups.length} folder{childGroups.length === 1 ? '' : 's'} in this
+                            location
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="overflow-hidden rounded-xl border border-[#e4ecea] bg-white">
+                      {childGroups.map((folder) => {
+                        const papersCount = projects.filter(
+                          (project) => (project.groupId ?? null) === folder.id
+                        ).length;
+                        const nestedCount = groups.filter(
+                          (group) => group.parentId === folder.id
+                        ).length;
+                        return (
+                          <button
+                            key={folder.id}
+                            type="button"
+                            onClick={() => openFolder(folder.id)}
+                            className="flex w-full items-center gap-3 border-b border-[#edf2f0] px-4 py-3 text-left transition-colors last:border-b-0 hover:bg-[#f7faf9]"
+                          >
+                            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-[#e3f2ee] text-[#0f766e]">
+                              <Folder className="size-4" />
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-bold text-[#29484d]">
+                                {folder.name}
+                              </span>
+                              <span className="mt-0.5 block text-[11px] text-[#829697] sm:hidden">
+                                {papersCount} paper{papersCount === 1 ? '' : 's'} · {nestedCount}{' '}
+                                subfolder{nestedCount === 1 ? '' : 's'}
+                              </span>
+                            </span>
+                            <span className="hidden text-xs text-[#829697] sm:block">
+                              {nestedCount} subfolder{nestedCount === 1 ? '' : 's'}
+                            </span>
+                            <span className="hidden text-xs font-semibold text-[#587174] sm:block">
+                              {papersCount} paper{papersCount === 1 ? '' : 's'}
+                            </span>
+                            <ChevronRight className="size-4 shrink-0 text-[#9aacab]" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+                <section>
+                  <div className="mb-2.5 flex items-end justify-between gap-3 px-1">
+                    <div className="flex items-center gap-2">
+                      <span className="flex size-7 items-center justify-center rounded-lg bg-[#fff1dc] text-[#c77b22]">
+                        <FileQuestion className="size-3.5" />
+                      </span>
+                      <div>
+                        <h2 className="text-sm font-bold text-[#17343a]">Papers</h2>
+                        <p className="text-[11px] text-[#829697]">
+                          {filtered.length} of {projectCountInFolder} paper
+                          {projectCountInFolder === 1 ? '' : 's'}
+                        </p>
+                      </div>
+                    </div>
+                    {hasFilters && (
+                      <button
+                        type="button"
+                        onClick={clearFilters}
+                        className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-[#6b8385] hover:bg-[#f0f8f6] hover:text-[#0f766e]"
+                      >
+                        <X className="size-3" /> Clear filters
+                      </button>
+                    )}
+                  </div>
+                  <div className="overflow-hidden rounded-xl border border-[#e4ecea]">
+                    <div className="hidden grid-cols-[minmax(0,1fr)_110px_80px_90px_120px_44px] items-center gap-3 border-b border-[#e4ecea] bg-[#f7faf9] px-4 py-2.5 text-[10px] font-bold uppercase tracking-[0.12em] text-[#8aa0a0] md:grid">
+                      <span>Paper</span>
+                      <span>Subject</span>
+                      <span>Class</span>
+                      <span>Questions</span>
+                      <span>Updated</span>
+                      <span className="sr-only">Actions</span>
+                    </div>
                 {filtered.map((project) => {
                   const tone = subjectTone(project.subject);
                   return (
@@ -693,7 +879,9 @@ function ProjectsPage() {
                       />
                     </div>
                   );
-                })}
+                    })}
+                  </div>
+                </section>
               </div>
             )}
           </div>

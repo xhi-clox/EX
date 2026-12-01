@@ -503,6 +503,7 @@ export interface Paper {
   headerTemplate?: HeaderRow[];
   headerLayoutVersion?: number;
   logoUrl?: string;
+  settings?: PaperSettings;
 }
 
 export interface PaperSettings {
@@ -512,6 +513,56 @@ export interface PaperSettings {
   fontSize: number;
   lineHeight: number;
 }
+
+const DEFAULT_PAPER_SETTINGS: PaperSettings = {
+  margins: { top: 10, bottom: 10, left: 10, right: 10 },
+  width: 560,
+  height: 794,
+  fontSize: 12,
+  lineHeight: 1.4,
+};
+
+const finiteNumber = (value: unknown, fallback: number): number => {
+  const parsed = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+};
+
+const clamp = (value: number, min: number, max: number) =>
+  Math.min(max, Math.max(min, value));
+
+/** Keep saved layout values safe and within the controls' ranges. */
+const normalizePaperSettings = (value: unknown): PaperSettings => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return DEFAULT_PAPER_SETTINGS;
+  }
+
+  const source = value as Record<string, unknown>;
+  const margins =
+    source.margins && typeof source.margins === 'object' && !Array.isArray(source.margins)
+      ? (source.margins as Record<string, unknown>)
+      : {};
+
+  return {
+    width: clamp(finiteNumber(source.width, DEFAULT_PAPER_SETTINGS.width), 200, 3000),
+    height: clamp(finiteNumber(source.height, DEFAULT_PAPER_SETTINGS.height), 200, 5000),
+    fontSize: clamp(finiteNumber(source.fontSize, DEFAULT_PAPER_SETTINGS.fontSize), 6, 48),
+    lineHeight: clamp(
+      finiteNumber(source.lineHeight, DEFAULT_PAPER_SETTINGS.lineHeight),
+      0.8,
+      4
+    ),
+    margins: {
+      top: clamp(finiteNumber(margins.top, DEFAULT_PAPER_SETTINGS.margins.top), 0, 100),
+      bottom: clamp(
+        finiteNumber(margins.bottom, DEFAULT_PAPER_SETTINGS.margins.bottom),
+        0,
+        100
+      ),
+      left: clamp(finiteNumber(margins.left, DEFAULT_PAPER_SETTINGS.margins.left), 0, 100),
+      right: clamp(finiteNumber(margins.right, DEFAULT_PAPER_SETTINGS.margins.right), 0, 100),
+    },
+  };
+};
 
 export type SubPart = {
     sub: Question;
@@ -566,6 +617,8 @@ function EditorPage() {
   const searchParams = useSearchParams();
   const projectId = searchParams.get('project');
   const paperRef = useRef<Paper | null>(null);
+  const settingsRef = useRef<PaperSettings>(DEFAULT_PAPER_SETTINGS);
+  const settingsAutosaveReadyRef = useRef(false);
   const lastSaveErrorRef = useRef<string | null>(null);
   const saveChainRef = useRef<Promise<unknown>>(Promise.resolve());
 
@@ -629,6 +682,7 @@ function EditorPage() {
             };
 
         const storedQuestions = initialData.questions || [];
+        const savedSettings = normalizePaperSettings(initialData.settings);
         const questionsWithUniqueIds = ensureUniqueIds(storedQuestions.map(normalizeQuestionText));
         const headerNeedsReset = (initialData.headerLayoutVersion ?? 1) < HEADER_LAYOUT_VERSION;
         const normalizedHeader = normalizeHeaderTemplate(initialData.headerTemplate, headerNeedsReset);
@@ -644,6 +698,9 @@ function EditorPage() {
           initialData.headerLayoutVersion !== HEADER_LAYOUT_VERSION;
 
         if (!cancelled) {
+          settingsRef.current = savedSettings;
+          settingsAutosaveReadyRef.current = true;
+          setSettings(savedSettings);
           setPaper(cleanedPaper);
           // Persist the cleanup (restored line breaks, upgraded header layout) so
           // the stored paper matches what the editor and the preview show.
@@ -886,13 +943,11 @@ function EditorPage() {
   const jsonFileInputRef = useRef<HTMLInputElement>(null);
   type ImageTarget = { kind: 'append'; questionId: string } | { kind: 'replace'; questionId: string; imageId: string };
   const [imageTarget, setImageTarget] = useState<ImageTarget | null>(null);
-  const [settings, setSettings] = useState<PaperSettings>({
-    margins: { top: 10, bottom: 10, left: 10, right: 10 },
-    width: 560,
-    height: 794,
-    fontSize: 12,
-    lineHeight: 1.4,
-  });
+  const [settings, setSettings] = useState<PaperSettings>(DEFAULT_PAPER_SETTINGS);
+
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
 
   useEffect(() => {
     const handleSpaceKey = (event: KeyboardEvent) => {
@@ -990,7 +1045,7 @@ function EditorPage() {
           {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(value),
+            body: JSON.stringify({ ...value, settings: settingsRef.current }),
           }
         );
 
@@ -1071,6 +1126,23 @@ function EditorPage() {
     return () => window.clearTimeout(timer);
   }, [paper, projectId, persistPaper]);
 
+  // Layout settings live alongside the paper, but they are separate state.
+  // Save them independently so font size, line spacing, page size and margins
+  // survive a refresh even when no question text changes.
+  useEffect(() => {
+    if (!settingsAutosaveReadyRef.current || !projectId || !paperRef.current) return;
+    setSaveStatus('dirty');
+
+    if (!readWorkspaceSettings().autosave) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      if (paperRef.current) void persistPaper(paperRef.current);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [settings, projectId, persistPaper]);
+
   // Flush the latest state when the editor unmounts (e.g. opening the image
   // importer) and use keepalive requests when the tab is closed.
   useEffect(() => {
@@ -1081,7 +1153,7 @@ function EditorPage() {
         void fetch(`/api/projects/${encodeURIComponent(projectId)}/paper`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(latest),
+          body: JSON.stringify({ ...latest, settings: settingsRef.current }),
           keepalive: true,
         }).catch(() => undefined);
       } catch (error) {
