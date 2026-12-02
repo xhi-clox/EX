@@ -170,13 +170,52 @@ async function launchBrowser(): Promise<Browser> {
 
 async function getBrowser(): Promise<Browser> {
   const g = globalThis as any;
-  if (!g.__pdfBrowserPromise) {
-    g.__pdfBrowserPromise = launchBrowser().catch((err) => {
-      g.__pdfBrowserPromise = null;
+
+  // Reuse the cached browser only if it is still alive. A cached promise can
+  // resolve to a browser that has since been closed/crashed, which makes every
+  // subsequent browser.newPage() throw "Target page, context or browser has
+  // been closed". Drop it and relaunch when that happens.
+  if (g.__pdfBrowserPromise) {
+    try {
+      const existing = await g.__pdfBrowserPromise;
+      if (existing && existing.isConnected()) return existing;
+    } catch {
+      // cached launch failed; fall through and relaunch
+    }
+    g.__pdfBrowserPromise = null;
+  }
+
+  const promise = launchBrowser()
+    .then((browser) => {
+      // When the process dies later, invalidate the cache so the next request
+      // relaunches instead of reusing a closed browser.
+      browser.on('disconnected', () => {
+        if (g.__pdfBrowserPromise === promise) g.__pdfBrowserPromise = null;
+      });
+      return browser;
+    })
+    .catch((err) => {
+      if (g.__pdfBrowserPromise === promise) g.__pdfBrowserPromise = null;
       throw err;
     });
+
+  g.__pdfBrowserPromise = promise;
+  return promise;
+}
+
+async function newPageWithRetry(): Promise<Awaited<ReturnType<Browser['newPage']>>> {
+  const browser = await getBrowser();
+  try {
+    return await browser.newPage();
+  } catch (err: any) {
+    const msg = String(err?.message ?? err);
+    if (!/has been closed|Target page|browser has been closed/i.test(msg)) throw err;
+    // The cached browser died between the health check and newPage. Force a
+    // fresh launch and try exactly once more.
+    (globalThis as any).__pdfBrowserPromise = null;
+    const fresh = await getBrowser();
+    return await fresh.newPage();
   }
-  return g.__pdfBrowserPromise;
 }
 
 async function renderHalf(half: HalfPayload | null, paper: Paper, settings: PaperSettings, halfW: number, sheetH: number): Promise<string | null> {
@@ -269,8 +308,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const browser = await getBrowser();
-    const page = await browser.newPage();
+    const page = await newPageWithRetry();
     try {
       await page.setContent(html, { waitUntil: 'load', timeout: 60000 });
       await page.evaluate(() => document.fonts?.ready).catch(() => {});
