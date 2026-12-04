@@ -25,13 +25,27 @@ interface GenerateRequest {
   spreads: BookletSpread[];
 }
 
-const KATEX_FONTS_CDN = 'https://cdn.jsdelivr.net/npm/katex@0.16.10/dist/';
-
+// Inline every KaTeX font as a data URI. Relying on a CDN (or any network
+// request) means the page's `load` event can hang when the CDN is slow or
+// unreachable, and in a serverless function the platform eventually kills the
+// browser mid-render ("Target page, context or browser has been closed").
+// Embedding the woff2 files removes that failure mode entirely.
 const katexCss = (() => {
   try {
-    const p = path.join(process.cwd(), 'node_modules', 'katex', 'dist', 'katex.min.css');
-    const css = fs.readFileSync(p, 'utf8');
-    return css.replace(/url\(fonts\//g, `url(${KATEX_FONTS_CDN}fonts/`);
+    const distDir = path.join(process.cwd(), 'node_modules', 'katex', 'dist');
+    const css = fs.readFileSync(path.join(distDir, 'katex.min.css'), 'utf8');
+    return css.replace(
+      /src:url\(["']?fonts\/([^"')]+)["']?\)[^}]*/g,
+      (match, file: string) => {
+        try {
+          const woff2 = file.replace(/\.(?:woff2?|ttf)$/i, '') + '.woff2';
+          const data = fs.readFileSync(path.join(distDir, 'fonts', woff2)).toString('base64');
+          return `src:url(data:font/woff2;base64,${data}) format("woff2")`;
+        } catch {
+          return match;
+        }
+      }
+    );
   } catch {
     return '';
   }
@@ -151,10 +165,22 @@ textarea, input { font-family: inherit; font-size: inherit; }
 .gap-y-1 { row-gap: 0.25rem; }
 ` as const;
 
+const STABLE_LAUNCH_ARGS = [
+  '--no-sandbox',
+  '--disable-setuid-sandbox',
+  '--disable-dev-shm-usage',
+  '--disable-gpu',
+  '--font-render-hinting=none',
+];
+
 async function launchBrowser(): Promise<Browser> {
   if (process.platform !== 'linux') {
     const { chromium } = await import('playwright');
-    return chromium.launch({ headless: true });
+    return chromium.launch({
+      headless: true,
+      args: STABLE_LAUNCH_ARGS,
+      timeout: 30000,
+    });
   }
 
   const [{ default: serverlessChromium }, { chromium }] = await Promise.all([
@@ -163,8 +189,9 @@ async function launchBrowser(): Promise<Browser> {
   ]);
   const executablePath = await serverlessChromium.executablePath();
   return chromium.launch({
-    args: serverlessChromium.args,
+    args: [...serverlessChromium.args, ...STABLE_LAUNCH_ARGS],
     executablePath,
+    timeout: 30000,
   });
 }
 
@@ -203,13 +230,18 @@ async function getBrowser(): Promise<Browser> {
   return promise;
 }
 
+function isBrowserClosedError(err: any): boolean {
+  return /has been closed|Target page|browser has been closed|Target closed|Connection closed|Session closed|crash/i.test(
+    String(err?.message ?? err)
+  );
+}
+
 async function newPageWithRetry(): Promise<Awaited<ReturnType<Browser['newPage']>>> {
   const browser = await getBrowser();
   try {
     return await browser.newPage();
   } catch (err: any) {
-    const msg = String(err?.message ?? err);
-    if (!/has been closed|Target page|browser has been closed/i.test(msg)) throw err;
+    if (!isBrowserClosedError(err)) throw err;
     // The cached browser died between the health check and newPage. Force a
     // fresh launch and try exactly once more.
     (globalThis as any).__pdfBrowserPromise = null;
@@ -281,6 +313,70 @@ async function buildHtml(req: GenerateRequest): Promise<string> {
 </html>`;
 }
 
+async function renderPdf(html: string, settings: PaperSettings): Promise<Uint8Array> {
+  const page = await newPageWithRetry();
+  try {
+    // 'domcontentloaded' avoids waiting forever on any stray network resource;
+    // fonts are embedded so there is nothing external we need before printing.
+    await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    // Fonts are embedded as data URIs, but cap the wait so a misbehaving font
+    // can never hold the render past the platform's function timeout.
+    await Promise.race([
+      page.evaluate(() => document.fonts?.ready).catch(() => {}),
+      new Promise((r) => setTimeout(r, 5000)),
+    ]);
+    // Let layout settle after webfonts load, then measure each page's real
+    // content height and rescale it to fit its half without clipping.
+    await new Promise((r) => setTimeout(r, 300));
+    const halfW = settings.width > 0 ? settings.width : 560;
+    const sheetH = settings.height > 0 ? settings.height : 794;
+    await page.evaluate(
+      (dims: { halfW: number; sheetH: number }) => {
+        const HALF_W = dims.halfW;
+        const SHEET_H = dims.sheetH;
+        document.querySelectorAll('.page-anchor').forEach((a) => {
+          const w = parseFloat((a as HTMLElement).style.width) || 0;
+          const h = (a as HTMLElement).offsetHeight;
+          if (w <= 0 || h <= 0) return;
+          const s = Math.min(HALF_W / w, SHEET_H / h);
+          (a as HTMLElement).style.height = h + 'px';
+          (a as HTMLElement).style.transform = 'scale(' + s.toFixed(6) + ')';
+        });
+      },
+      { halfW, sheetH }
+    );
+    await page.emulateMedia({ media: 'print' });
+    const pdf = await page.pdf({
+      preferCSSPageSize: true,
+      printBackground: true,
+      margin: { top: 0, bottom: 0, left: 0, right: 0 },
+    });
+    return new Uint8Array(pdf);
+  } finally {
+    await page.close().catch(() => {});
+  }
+}
+
+// A crashed/closed browser can fail at any step (newPage, setContent, pdf),
+// not just when the page is created. Retry the whole render with a freshly
+// launched browser so a transient crash never surfaces to the user.
+async function renderPdfWithRetry(html: string, settings: PaperSettings): Promise<Uint8Array> {
+  const MAX_ATTEMPTS = 3;
+  let lastErr: any;
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    try {
+      return await renderPdf(html, settings);
+    } catch (err: any) {
+      lastErr = err;
+      if (!isBrowserClosedError(err) || attempt === MAX_ATTEMPTS - 1) throw err;
+      console.warn(`[api/pdf] browser died (attempt ${attempt + 1}/${MAX_ATTEMPTS}), relaunching:`, err?.message ?? err);
+      (globalThis as any).__pdfBrowserPromise = null;
+      await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+    }
+  }
+  throw lastErr;
+}
+
 export async function POST(req: NextRequest) {
   let body: GenerateRequest;
   try {
@@ -308,46 +404,13 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const page = await newPageWithRetry();
-    try {
-      await page.setContent(html, { waitUntil: 'load', timeout: 60000 });
-      await page.evaluate(() => document.fonts?.ready).catch(() => {});
-      // Let layout settle after webfonts load, then measure each page's real
-      // content height and rescale it to fit its half without clipping.
-      await new Promise((r) => setTimeout(r, 300));
-      const halfW = body.settings.width > 0 ? body.settings.width : 560;
-      const sheetH = body.settings.height > 0 ? body.settings.height : 794;
-      await page.evaluate(
-        (dims: { halfW: number; sheetH: number }) => {
-          const HALF_W = dims.halfW;
-          const SHEET_H = dims.sheetH;
-          document.querySelectorAll('.page-anchor').forEach((a) => {
-            const w = parseFloat((a as HTMLElement).style.width) || 0;
-            const h = (a as HTMLElement).offsetHeight;
-            if (w <= 0 || h <= 0) return;
-            const s = Math.min(HALF_W / w, SHEET_H / h);
-            (a as HTMLElement).style.height = h + 'px';
-            (a as HTMLElement).style.transform = 'scale(' + s.toFixed(6) + ')';
-          });
-        },
-        { halfW, sheetH }
-      );
-      await page.emulateMedia({ media: 'print' });
-      const pdf = await page.pdf({
-        preferCSSPageSize: true,
-        printBackground: true,
-        margin: { top: 0, bottom: 0, left: 0, right: 0 },
-      });
-
-      return new NextResponse(new Uint8Array(pdf), {
-        headers: {
-          'Content-Type': 'application/pdf',
-          'Content-Disposition': 'attachment; filename="question-paper-booklet.pdf"',
-        },
-      });
-    } finally {
-      await page.close().catch(() => {});
-    }
+    const pdf = await renderPdfWithRetry(html, body.settings);
+    return new NextResponse(pdf, {
+      headers: {
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': 'attachment; filename="question-paper-booklet.pdf"',
+      },
+    });
   } catch (e: any) {
     console.error('[api/pdf] failed:', e);
     return NextResponse.json(
